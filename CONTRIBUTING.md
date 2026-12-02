@@ -38,3 +38,11 @@ boxes only, never text, so they match on any machine with that Chromium. If you 
 - An entry in `CHANGELOG.md` under Unreleased.
 
 By contributing, you agree that your contributions are licensed under the Apache-2.0 licence.
+
+## Releasing
+
+1. Move the `CHANGELOG.md` entries from Unreleased into a new `## [x.y.z] - YYYY-MM-DD` section, and set the same
+   version in `Cargo.toml`.
+2. Commit, then push a tag `vx.y.z`. The release workflow checks the tag matches the crate's version, publishes it
+   to crates.io through trusted publishing (GitHub's OIDC token; the repository keeps no crates.io secret), and
+   creates the GitHub release from the changelog.

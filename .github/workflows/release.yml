@@ -6,6 +6,9 @@ on:
 
 permissions:
   contents: write
+  # crates.io trusted publishing: the workflow trades GitHub's OIDC token for a short-lived crates.io token, so the
+  # repository keeps no crates.io secret.
+  id-token: write
 
 jobs:
   publish:
@@ -17,10 +20,12 @@ jobs:
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "snapshot-testing-laravel") | .version')
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, crate $version"; exit 1; }
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: crates-io
       - name: Publish snapshot-testing-laravel
         run: cargo publish --locked -p snapshot-testing-laravel
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
       - name: Create the GitHub release
         run: |
           notes=$(awk '/^## \[/{n++} n==1 && !/^## \[/{print} n==2{exit}' CHANGELOG.md)
