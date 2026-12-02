@@ -28,7 +28,7 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
       - name: Create the GitHub release
         run: |
-          notes=$(awk '/^## \[/{n++} n==1 && !/^## \[/{print} n==2{exit}' CHANGELOG.md)
+          notes=$(awk -v v="${GITHUB_REF_NAME#v}" '/^## \[/{p = index($0, "## [" v "]") == 1; next} p' CHANGELOG.md)
           gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "$notes"
         env:
           GH_TOKEN: ${{ github.token }}
