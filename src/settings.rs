@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 
 /// How snapshots are checked in this run.
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)] // independent switches, each from its own variable
 pub(crate) struct Settings {
     /// The crate under test: `CARGO_MANIFEST_DIR` (Cargo and nextest set it when they run tests), else the current
     /// directory.
