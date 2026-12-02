@@ -1,10 +1,10 @@
 //! Sending snapshots to [VisualCI](https://visualci.com) through its `visualci` command-line tool.
 //!
 //! This mirrors VisualCI's Ruby gem: each snapshot is copied to a staging folder and uploaded with
-//! `visualci upload --manifest`. The build comes from `VISUALCI_BUILD_ID` (CI creates it before the tests run);
-//! without one, this process creates a local build on first use. In a local run each test compares its snapshots
-//! with `visualci compare --wait` when it ends, and fails listing every change with its link. In CI nothing fails:
-//! changes wait for review on VisualCI.
+//! `visualci upload --manifest`. The build comes from `VISUALCI_BUILD_ID` (`visualci test` or CI creates it before
+//! the tests run); without one, this process creates a local build on first use. In a local run each test compares
+//! its snapshots with `visualci compare --wait` when it ends, and fails listing every change with its link. In CI
+//! nothing fails: changes wait for review on VisualCI. `VISUALCI_MODE` says which it is, else `CI`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -47,11 +47,6 @@ impl VisualCi {
             staging: artifacts.join("visualci").join(std::process::id().to_string()),
             count: AtomicUsize::new(0),
         })
-    }
-
-    /// A local run: no `VISUALCI_BUILD_ID` came from CI, so each test checks its own snapshots as it ends.
-    pub fn local() -> bool {
-        std::env::var("VISUALCI_BUILD_ID").map_or(true, |id| id.trim().is_empty())
     }
 
     /// Copy content into the staging folder, so the test may reuse or delete its own file.
@@ -119,7 +114,7 @@ impl VisualCi {
     /// Upload, then, in a local run, compare. Returns the changed snapshots' lines (always empty in CI).
     pub fn send(&self, platform: &str, entries: &[Entry]) -> Result<Vec<String>, String> {
         self.upload(entries)?;
-        if !Self::local() {
+        if !crate::settings::Settings::get().visualci_local {
             return Ok(Vec::new());
         }
         let names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();

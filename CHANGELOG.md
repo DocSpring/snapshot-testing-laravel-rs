@@ -21,4 +21,5 @@ and the crate follows [semantic versioning](https://semver.org/).
 - `examples/todo`: a small Laravel Rust app with snapshot and browser tests.
 - Failure artifacts go to the test binary's own target directory, so a workspace member's land in the workspace's
   `target/snapshot-testing`.
-- Optional VisualCI review: with `VISUALCI_TOKEN` set, snapshots go to VisualCI through its `visualci` CLI.
+- Optional VisualCI review: with `VISUALCI_TOKEN` set, snapshots go to VisualCI through its `visualci` CLI. Local
+  runs (`VISUALCI_MODE=local`, or no `CI`) fail each test on a change; CI runs never fail.

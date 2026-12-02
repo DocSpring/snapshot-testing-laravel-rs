@@ -24,6 +24,10 @@ pub(crate) struct Settings {
     /// `VISUALCI_TOKEN` is set and `VISUALCI_DISABLED` isn't: send snapshots to VisualCI instead of comparing them
     /// with files in the repository.
     pub visualci: bool,
+    /// VisualCI runs locally: each test compares its snapshots when it ends and fails on a change. In CI nothing
+    /// fails, and changes wait for review. `VISUALCI_MODE` (`local` or `ci`, which `visualci test` sets) decides,
+    /// else `CI`.
+    pub visualci_local: bool,
 }
 
 impl Settings {
@@ -57,6 +61,11 @@ impl Settings {
             update: set("UPDATE_SNAPSHOTS"),
             ci: set("CI"),
             fail_fast: set("SNAPSHOT_FAIL_FAST") || set("VISUALCI_FAIL_FAST"),
+            visualci_local: match var("VISUALCI_MODE").map(|mode| mode.trim().to_ascii_lowercase()).as_deref() {
+                Some("ci") => false,
+                Some("local") => true,
+                _ => !set("CI"),
+            },
             visualci: var("VISUALCI_TOKEN").is_some_and(|token| !token.trim().is_empty()) && !set("VISUALCI_DISABLED"),
         }
     }
@@ -113,6 +122,16 @@ mod tests {
         assert!(settings(&[("VISUALCI_TOKEN", "vci_x")]).visualci);
         assert!(!settings(&[("VISUALCI_TOKEN", "vci_x"), ("VISUALCI_DISABLED", "1")]).visualci);
         assert!(!settings(&[("VISUALCI_TOKEN", " ")]).visualci);
+    }
+
+    #[test]
+    fn visualci_mode_comes_from_visualci_mode_then_ci() {
+        assert!(settings(&[]).visualci_local);
+        assert!(!settings(&[("CI", "true")]).visualci_local);
+        assert!(settings(&[("CI", "true"), ("VISUALCI_MODE", "local")]).visualci_local);
+        assert!(!settings(&[("VISUALCI_MODE", "ci")]).visualci_local);
+        // A build ID alone (as `visualci test` gives a local run) doesn't make it CI.
+        assert!(settings(&[("VISUALCI_BUILD_ID", "b_1")]).visualci_local);
     }
 
     #[test]

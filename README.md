@@ -217,9 +217,20 @@ when `cargo test` ends, even when tests fail. It exits with `cargo test`'s statu
 
 - In CI, a changed snapshot doesn't fail the test: the pull request's check waits until the change is approved on
   VisualCI.
-- On your machine (no `VISUALCI_BUILD_ID`), each test fails once, listing every snapshot it changed with a link to
-  review it. Approving it there makes it your branch's baseline.
+- On your machine, each test fails once, listing every snapshot it changed with a link to review it. Approving it
+  there makes it your branch's baseline. `visualci test` sets `VISUALCI_MODE` to `local` or `ci`; without it, a run
+  is CI when `CI` is set.
 - Nothing is written to `tests/__snapshots__` or `tests/__screenshots__`.
+
+In CI, install the CLI too, so `visualci` is on the `PATH` (or set `VISUALCI_CLI` to its path), and set
+`VISUALCI_TOKEN` from a secret:
+
+```yaml
+- run: curl -fsSL https://visualci.com/install.sh | VISUALCI_VERSION=0.2.10 sh
+- run: visualci test -- cargo test --locked
+  env:
+    VISUALCI_TOKEN: ${{ secrets.VISUALCI_TOKEN }}
+```
 
 ## Environment variables
 
@@ -231,7 +242,9 @@ when `cargo test` ends, even when tests fail. It exits with `cargo test`'s statu
 | `SNAPSHOT_PLATFORM` | The screenshot platform (default `chromium-<os>`) |
 | `CHROME_PATH`, `CHROME` | The browser to run |
 | `VISUALCI_TOKEN` | Send snapshots to VisualCI instead of comparing with files |
-| `VISUALCI_BUILD_ID`, `VISUALCI_DISABLED`, `VISUALCI_FAIL_FAST`, `VISUALCI_CLI` | As in VisualCI's other clients |
+| `VISUALCI_MODE` | `local` (each test fails on a change) or `ci` (nothing fails); defaults to `ci` when `CI` is set |
+| `VISUALCI_CLI` | The `visualci` command's path, when it isn't on the `PATH` |
+| `VISUALCI_BUILD_ID`, `VISUALCI_DISABLED`, `VISUALCI_FAIL_FAST` | As in VisualCI's other clients |
 
 ## Minimum Rust version
 
