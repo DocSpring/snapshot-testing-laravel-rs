@@ -18,4 +18,7 @@ and the crate follows [semantic versioning](https://semver.org/).
 - A small built-in Chrome DevTools Protocol client over `--remote-debugging-pipe`, the transport Playwright and
   Puppeteer use: Chrome exits with the test binary, and Laravel Rust's `serde_json/arbitrary_precision` feature
   can't break it (it breaks typed clients such as chromiumoxide, whose tests then hang).
+- `examples/todo`: a small Laravel Rust app with snapshot and browser tests.
+- Failure artifacts go to the test binary's own target directory, so a workspace member's land in the workspace's
+  `target/snapshot-testing`.
 - Optional VisualCI review: with `VISUALCI_TOKEN` set, snapshots go to VisualCI through its `visualci` CLI.

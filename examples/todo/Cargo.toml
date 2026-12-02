@@ -1,0 +1,19 @@
+[package]
+name = "todo-example"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+description = "A small Laravel Rust app with snapshot and screenshot tests, as an example of snapshot-testing-laravel."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+# Laravel and your tests find your code by this name.
+name = "app"
+
+[dependencies]
+laravel = { package = "laravel-rust", version = "0.1.4", default-features = false, features = ["database-sqlite"] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+snapshot-testing-laravel = { path = "../.." }

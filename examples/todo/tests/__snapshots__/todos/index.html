@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta content="width=device-width, initial-scale=1" name="viewport">
+    <title>
+      Todos
+    </title>
+    <style>
+      body { margin: 0; padding: 24px; font-family: sans-serif; background: #f8fafc; color: #0f172a; }
+      @media (prefers-color-scheme: dark) { body { background: #0f172a; color: #f8fafc; } }
+      .progress { width: 320px; height: 12px; border-radius: 6px; background: #e2e8f0; overflow: hidden; }
+      .progress div { height: 100%; background: #16a34a; transition: width 1s; }
+      li.done { text-decoration: line-through; color: #64748b; }
+    </style>
+  </head>
+  <body>
+    <h1>
+      Todos
+    </h1>
+    <div class="progress" title="66% done">
+      <div style="width: 66%">
+      </div>
+    </div>
+    <p>
+      2 of 3 done
+    </p>
+    <ul>
+      <li class="done">
+        Write the migration
+      </li>
+      <li class="done">
+        Add the API
+      </li>
+      <li class="open">
+        Ship it
+      </li>
+    </ul>
+    <a href="/?show=open">
+      Open only
+    </a>
+  </body>
+</html>

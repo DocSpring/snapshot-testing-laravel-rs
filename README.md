@@ -32,6 +32,11 @@ The browser opens your test's own application, served on a free local port. It s
 transaction, fakes and clock, so `refresh_database` works with browser tests and they run in parallel like any other
 test.
 
+[`examples/todo`](examples/todo) is a small Laravel Rust app laid out like a new one (migrations, route files,
+`src/testing.rs`), with snapshot tests in [`tests/pages.rs`](examples/todo/tests/pages.rs), browser tests in
+[`tests/browser.rs`](examples/todo/tests/browser.rs), and its committed baselines. Run it with
+`cargo test -p todo-example`.
+
 ## Installing
 
 ```toml

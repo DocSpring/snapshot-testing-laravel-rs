@@ -10,6 +10,9 @@ keywords = ["laravel", "snapshot", "screenshot", "testing", "visual-regression"]
 categories = ["development-tools::testing", "web-programming"]
 publish = false
 
+[workspace]
+members = ["examples/todo"]
+
 [features]
 default = ["browser"]
 ## Drive headless Chrome against the test's application and compare screenshots.

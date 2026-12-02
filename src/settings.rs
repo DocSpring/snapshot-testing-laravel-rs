@@ -1,6 +1,6 @@
 //! What a test run is configured to do, read from the environment.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// How snapshots are checked in this run.
@@ -10,7 +10,8 @@ pub(crate) struct Settings {
     /// The crate under test: `CARGO_MANIFEST_DIR` (Cargo and nextest set it when they run tests), else the current
     /// directory.
     pub root: PathBuf,
-    /// Where failure artifacts go: `target/snapshot-testing`, under `CARGO_TARGET_DIR` when that's set.
+    /// Where failure artifacts go: `snapshot-testing` in the target directory (`CARGO_TARGET_DIR` when set, else the
+    /// one the test binary runs from, else the crate's `target`).
     pub artifacts: PathBuf,
     /// `UPDATE_SNAPSHOTS` is set: write every snapshot as the new baseline instead of comparing.
     pub update: bool,
@@ -28,7 +29,17 @@ impl Settings {
     /// The settings for this process, read once.
     pub fn get() -> &'static Self {
         static SETTINGS: OnceLock<Settings> = OnceLock::new();
-        SETTINGS.get_or_init(|| Self::from_env(|name| std::env::var(name).ok()))
+        SETTINGS.get_or_init(|| {
+            let mut settings = Self::from_env(|name| std::env::var(name).ok());
+            // Cargo names the target directory only at compile time, but a test binary always runs from
+            // `<target>/<profile>/deps`, so this finds it in a workspace too, where it isn't next to the crate.
+            if std::env::var_os("CARGO_TARGET_DIR").is_none()
+                && let Some(target) = std::env::current_exe().ok().as_deref().and_then(target_of)
+            {
+                settings.artifacts = target.join("snapshot-testing");
+            }
+            settings
+        })
     }
 
     /// Settings from a variable lookup (the environment, or a map in tests).
@@ -66,6 +77,15 @@ fn truthy(value: &str) -> bool {
     !matches!(value.trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "no" | "off")
 }
 
+/// The target directory of a test binary at `<target>/<profile>/deps/<binary>`.
+fn target_of(executable: &Path) -> Option<PathBuf> {
+    let deps = executable.parent()?;
+    if deps.file_name()? != "deps" {
+        return None;
+    }
+    Some(deps.parent()?.parent()?.to_path_buf())
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -92,6 +112,13 @@ mod tests {
         assert!(settings(&[("VISUALCI_TOKEN", "vci_x")]).visualci);
         assert!(!settings(&[("VISUALCI_TOKEN", "vci_x"), ("VISUALCI_DISABLED", "1")]).visualci);
         assert!(!settings(&[("VISUALCI_TOKEN", " ")]).visualci);
+    }
+
+    #[test]
+    fn a_test_binary_knows_its_target_dir() {
+        let exe = Path::new("/work/target/debug/deps/browser-0123abcd");
+        assert_eq!(target_of(exe), Some(PathBuf::from("/work/target")));
+        assert_eq!(target_of(Path::new("/usr/bin/cargo")), None);
     }
 
     #[test]
