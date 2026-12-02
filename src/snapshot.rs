@@ -275,7 +275,7 @@ mod tests {
 
         let error = snapshot.verify(&s, Format::Json, r#"{"id":1,"name":"Abigail"}"#).unwrap_err();
         assert!(error.contains("snapshot `api/users/show` changed (tests/__snapshots__/api/users/show.json)"), "{error}");
-        assert!(error.contains("$.name"), "{error}");
+        assert!(error.contains("  name: \"Taylor\" → \"Abigail\""), "{error}");
         assert!(error.contains("-  \"name\": \"Taylor\""), "{error}");
         assert!(error.contains("+  \"name\": \"Abigail\""), "{error}");
         assert!(error.contains("UPDATE_SNAPSHOTS=1"), "{error}");

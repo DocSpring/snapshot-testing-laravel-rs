@@ -78,19 +78,20 @@ fn launch() -> Result<Shared, String> {
     receiver.recv().map_err(|_| "Chrome's thread stopped before Chrome started".to_owned())?
 }
 
-/// Chrome's executable: `CHROME` (or `CHROME_PATH`), then Chrome or Chromium where chromiumoxide looks for them, then
-/// the newest Chromium that Playwright installed.
+/// Chrome's executable: `CHROME_PATH` or `CHROME`, then the newest Chromium that Playwright installed (a pinned
+/// version, so screenshots match from machine to machine), then Chrome or Chromium where chromiumoxide looks for them.
 fn executable() -> Result<PathBuf, String> {
-    if let Some(path) = std::env::var_os("CHROME_PATH").filter(|p| !p.is_empty()) {
-        return Ok(PathBuf::from(path));
+    for variable in ["CHROME_PATH", "CHROME"] {
+        if let Some(path) = std::env::var_os(variable).filter(|p| !p.is_empty()) {
+            return Ok(PathBuf::from(path));
+        }
     }
-    if let Ok(path) = chromiumoxide::detection::default_executable(chromiumoxide::detection::DetectionOptions::default())
-    {
+    if let Some(path) = playwright_chromium() {
         return Ok(path);
     }
-    playwright_chromium().ok_or_else(|| {
-        "no Chrome or Chromium was found. Install one (in CI, pin its version: screenshots change between Chrome \
-         versions), for example with `npx playwright install chromium-headless-shell`, or set CHROME to its path"
+    chromiumoxide::detection::default_executable(chromiumoxide::detection::DetectionOptions::default()).map_err(|_| {
+        "no Chrome or Chromium was found. Install a pinned one with `npx playwright@1.65.2 install \
+         chromium-headless-shell` (screenshots change between Chrome versions), or set CHROME to a browser's path"
             .to_owned()
     })
 }
