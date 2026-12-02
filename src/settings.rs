@@ -19,6 +19,7 @@ pub(crate) struct Settings {
     pub ci: bool,
     /// `SNAPSHOT_FAIL_FAST` or `VISUALCI_FAIL_FAST` is set: a browser test fails at its first changed screenshot
     /// instead of once at the end with every change.
+    #[cfg_attr(not(feature = "browser"), allow(dead_code))]
     pub fail_fast: bool,
     /// `VISUALCI_TOKEN` is set and `VISUALCI_DISABLED` isn't: send snapshots to VisualCI instead of comparing them
     /// with files in the repository.
