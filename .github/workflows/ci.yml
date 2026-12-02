@@ -56,7 +56,7 @@ jobs:
           if-no-files-found: ignore
 
   snapshots-only:
-    # The crate without its browser: no Chrome, chromiumoxide or image code.
+    # The crate without its browser: no Chrome or image code.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

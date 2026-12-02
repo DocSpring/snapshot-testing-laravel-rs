@@ -56,8 +56,7 @@ impl VisualCi {
 
     /// Copy content into the staging folder, so the test may reuse or delete its own file.
     pub fn stage(&self, file_name: &str, content: &[u8]) -> Result<PathBuf, String> {
-        std::fs::create_dir_all(&self.staging)
-            .map_err(|e| format!("creating {}: {e}", self.staging.display()))?;
+        std::fs::create_dir_all(&self.staging).map_err(|e| format!("creating {}: {e}", self.staging.display()))?;
         let path = self.staging.join(format!("{}-{file_name}", self.count.fetch_add(1, Ordering::Relaxed)));
         std::fs::write(&path, content).map_err(|e| format!("writing {}: {e}", path.display()))?;
         Ok(path)
@@ -84,10 +83,8 @@ impl VisualCi {
             return Ok(());
         }
         let build = self.build_id()?;
-        let manifest = self.stage(
-            "manifest.json",
-            &serde_json::to_vec(entries).map_err(|e| format!("writing the manifest: {e}"))?,
-        )?;
+        let manifest = self
+            .stage("manifest.json", &serde_json::to_vec(entries).map_err(|e| format!("writing the manifest: {e}"))?)?;
         let manifest = manifest.to_string_lossy().into_owned();
         self.run(&["upload", "--manifest", &manifest, "--build", &build])?;
         Ok(())
@@ -101,10 +98,7 @@ impl VisualCi {
         let build = self.build_id()?;
         let mut args = vec!["compare", "--wait", "--build", &build, "--platform", platform];
         args.extend(names.iter().map(String::as_str));
-        let output = Command::new(&self.cli)
-            .args(&args)
-            .output()
-            .map_err(|e| self.spawn_error(&e))?;
+        let output = Command::new(&self.cli).args(&args).output().map_err(|e| self.spawn_error(&e))?;
         let stderr = String::from_utf8_lossy(&output.stderr);
         match output.status.code() {
             Some(0) => Ok(Vec::new()),
@@ -162,10 +156,7 @@ impl VisualCi {
 pub(crate) fn changed_message(lines: &[String]) -> String {
     let count = if lines.len() == 1 { "1 snapshot".to_owned() } else { format!("{} snapshots", lines.len()) };
     let list: Vec<String> = lines.iter().map(|line| format!("  {line}")).collect();
-    format!(
-        "VisualCI: {count} changed in this test. Approve on VisualCI if the change is right:\n{}",
-        list.join("\n")
-    )
+    format!("VisualCI: {count} changed in this test. Approve on VisualCI if the change is right:\n{}", list.join("\n"))
 }
 
 #[cfg(test)]

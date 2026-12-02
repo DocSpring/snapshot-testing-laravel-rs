@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::Serialize;
-use snapshot_diff::{CompiledRules, Format, IgnoreRules, IGNORED};
+use snapshot_diff::{CompiledRules, Format, IGNORED, IgnoreRules};
 
 use crate::settings::Settings;
 use crate::visualci::{self, Entry, VisualCi};
@@ -254,8 +254,7 @@ mod tests {
     use super::*;
 
     fn settings(dir: &Path, vars: &[(&str, &str)]) -> Settings {
-        let mut vars: HashMap<String, String> =
-            vars.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
+        let mut vars: HashMap<String, String> = vars.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
         vars.insert("CARGO_MANIFEST_DIR".into(), dir.display().to_string());
         Settings::from_env(|name| vars.get(name).cloned())
     }
@@ -274,7 +273,10 @@ mod tests {
         snapshot.verify(&s, Format::Json, r#"{ "id": 1, "name": "Taylor" }"#).unwrap();
 
         let error = snapshot.verify(&s, Format::Json, r#"{"id":1,"name":"Abigail"}"#).unwrap_err();
-        assert!(error.contains("snapshot `api/users/show` changed (tests/__snapshots__/api/users/show.json)"), "{error}");
+        assert!(
+            error.contains("snapshot `api/users/show` changed (tests/__snapshots__/api/users/show.json)"),
+            "{error}"
+        );
         assert!(error.contains("  name: \"Taylor\" → \"Abigail\""), "{error}");
         assert!(error.contains("-  \"name\": \"Taylor\""), "{error}");
         assert!(error.contains("+  \"name\": \"Abigail\""), "{error}");

@@ -8,22 +8,25 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use chromiumoxide::Page;
-use chromiumoxide::cdp::browser_protocol::browser::BrowserContextId;
-use chromiumoxide::cdp::browser_protocol::emulation::{
-    MediaFeature, SetDeviceMetricsOverrideParams, SetLocaleOverrideParams, SetTimezoneOverrideParams,
-};
-use chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat;
-use chromiumoxide::cdp::browser_protocol::target::{CreateBrowserContextParams, CreateTargetParams};
-use chromiumoxide::cdp::js_protocol::runtime::EvaluateParams;
-use chromiumoxide::page::ScreenshotParams;
+use base64::Engine as _;
 use laravel::Application;
+use serde_json::{Value, json};
+use tokio::sync::oneshot;
+
+use self::chrome::Chrome;
 
 use crate::settings::Settings;
 use crate::visualci::{self, Entry, VisualCi};
 
 /// How long the `wait_for` methods wait.
 const WAIT: Duration = Duration::from_secs(5);
+
+/// How long one call to Chrome may take before the step fails, so a stuck browser fails the test instead of hanging
+/// it.
+const STEP: Duration = Duration::from_secs(30);
+
+/// How long after a click a new document must start loading for the click to count as opening a page.
+const NAVIGATION_START: Duration = Duration::from_millis(100);
 
 /// A browser failure: Chrome couldn't start, an element wasn't found, an assertion failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,12 +39,6 @@ impl std::fmt::Display for BrowserError {
 }
 
 impl std::error::Error for BrowserError {}
-
-impl From<chromiumoxide::error::CdpError> for BrowserError {
-    fn from(error: chromiumoxide::error::CdpError) -> Self {
-        Self(format!("Chrome: {error}"))
-    }
-}
 
 /// The result of a browser step.
 pub type BrowserResult<T> = Result<T, BrowserError>;
@@ -119,15 +116,16 @@ impl BrowserOptions {
     }
 
     fn resolved_platform(&self) -> String {
-        self.platform.clone().or_else(|| std::env::var("SNAPSHOT_PLATFORM").ok().filter(|p| !p.is_empty())).unwrap_or_else(
-            || {
+        self.platform
+            .clone()
+            .or_else(|| std::env::var("SNAPSHOT_PLATFORM").ok().filter(|p| !p.is_empty()))
+            .unwrap_or_else(|| {
                 let os = match std::env::consts::OS {
                     "macos" => "mac",
                     other => other,
                 };
                 format!("chromium-{os}")
-            },
-        )
+            })
     }
 }
 
@@ -158,8 +156,12 @@ impl BrowseApplication for Application {
 /// collected, and the test fails once when the browser is dropped, listing every change, so one run shows them all
 /// (`SNAPSHOT_FAIL_FAST=1` fails at the first instead).
 pub struct Browser {
-    page: Page,
-    context: BrowserContextId,
+    chrome: &'static Chrome,
+    /// The page's protocol session.
+    session: String,
+    /// The page's target id, which is also its main frame's id.
+    target: String,
+    context: String,
     base_url: String,
     options: BrowserOptions,
     platform: String,
@@ -170,7 +172,10 @@ pub struct Browser {
 
 impl std::fmt::Debug for Browser {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Browser").field("base_url", &self.base_url).field("platform", &self.platform).finish_non_exhaustive()
+        f.debug_struct("Browser")
+            .field("base_url", &self.base_url)
+            .field("platform", &self.platform)
+            .finish_non_exhaustive()
     }
 }
 
@@ -188,15 +193,39 @@ impl Browser {
             let _ = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await;
         });
 
-        let shared = chrome::shared()?;
-        let context = shared.chrome.create_browser_context(CreateBrowserContextParams::default()).await?;
-        let page = shared
-            .chrome
-            .new_page(CreateTargetParams::builder().url("about:blank").browser_context_id(context.clone()).build().map_err(BrowserError)?)
+        let chrome = Chrome::get()?;
+        let created = step(
+            "create a browser context",
+            chrome.call(None, "Target.createBrowserContext", json!({ "disposeOnDetach": true })),
+        )
+        .await?;
+        let context = field(&created, "browserContextId")?;
+        let page = async {
+            let created = step(
+                "open a page",
+                chrome.call(None, "Target.createTarget", json!({ "url": "about:blank", "browserContextId": context })),
+            )
             .await?;
+            let target = field(&created, "targetId")?;
+            let attached = step(
+                "attach to the page",
+                chrome.call(None, "Target.attachToTarget", json!({ "targetId": target, "flatten": true })),
+            )
+            .await?;
+            Ok::<_, BrowserError>((target, field(&attached, "sessionId")?))
+        };
+        let (target, session) = match page.await {
+            Ok(page) => page,
+            Err(error) => {
+                chrome.send(None, "Target.disposeBrowserContext", &json!({ "browserContextId": context }));
+                return Err(error);
+            }
+        };
 
         let browser = Self {
-            page,
+            chrome,
+            session,
+            target,
             context,
             base_url: format!("http://{address}"),
             platform: options.resolved_platform(),
@@ -205,23 +234,33 @@ impl Browser {
             failures: Mutex::new(Vec::new()),
             queued: Mutex::new(Vec::new()),
         };
+        browser.cdp("enable page events", "Page.enable", json!({})).await?;
         browser.emulate().await?;
         Ok(browser)
     }
 
+    /// Send a command to the page and wait for its result, failing after [`STEP`].
+    async fn cdp(&self, what: &str, method: &str, params: Value) -> BrowserResult<Value> {
+        step(what, self.chrome.call(Some(&self.session), method, params)).await
+    }
+
     async fn emulate(&self) -> BrowserResult<()> {
         let o = &self.options;
-        self.page
-            .execute(SetDeviceMetricsOverrideParams::new(i64::from(o.width), i64::from(o.height), 1.0, false))
-            .await?;
-        self.page
-            .emulate_media_features(vec![
-                MediaFeature::new("prefers-color-scheme", if o.dark { "dark" } else { "light" }),
-                MediaFeature::new("prefers-reduced-motion", "reduce"),
-            ])
-            .await?;
-        self.page.execute(SetTimezoneOverrideParams::new(o.timezone.clone())).await?;
-        self.page.execute(SetLocaleOverrideParams::builder().locale(o.locale.clone()).build()).await?;
+        self.set_viewport(o.width, o.height).await?;
+        let scheme = if o.dark { "dark" } else { "light" };
+        let features = json!({ "features": [
+            { "name": "prefers-color-scheme", "value": scheme },
+            { "name": "prefers-reduced-motion", "value": "reduce" },
+        ] });
+        self.cdp("set the media features", "Emulation.setEmulatedMedia", features).await?;
+        self.cdp("set the time zone", "Emulation.setTimezoneOverride", json!({ "timezoneId": o.timezone })).await?;
+        self.cdp("set the locale", "Emulation.setLocaleOverride", json!({ "locale": o.locale })).await?;
+        Ok(())
+    }
+
+    async fn set_viewport(&self, width: u32, height: u32) -> BrowserResult<()> {
+        let metrics = json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false });
+        self.cdp("set the viewport", "Emulation.setDeviceMetricsOverride", metrics).await?;
         Ok(())
     }
 
@@ -242,25 +281,79 @@ impl Browser {
         } else {
             format!("{}/{}", self.base_url, path.trim_start_matches('/'))
         };
-        self.page.goto(url).await?;
+        let loaded = self.chrome.event(&self.session, "Page.loadEventFired", None);
+        let result = self.cdp("load the page", "Page.navigate", json!({ "url": url })).await?;
+        if let Some(error) = result.get("errorText").and_then(Value::as_str) {
+            return Err(BrowserError(format!("couldn't load {url}: {error}")));
+        }
+        // A new document has a loader; a jump to an anchor of this one doesn't, and fires no load event.
+        if result.get("loaderId").is_some() {
+            step("load the page", async { loaded.await.map_err(|_| "Chrome closed the page".to_owned()) }).await?;
+        }
         self.settle().await?;
         Ok(self)
     }
 
     /// Change the viewport's size.
     pub async fn resize(&self, width: u32, height: u32) -> BrowserResult<&Self> {
-        self.page
-            .execute(SetDeviceMetricsOverrideParams::new(i64::from(width), i64::from(height), 1.0, false))
-            .await?;
+        self.set_viewport(width, height).await?;
         self.settle().await?;
         Ok(self)
     }
 
     /// Click the first element matching a CSS selector.
     pub async fn click(&self, selector: &str) -> BrowserResult<&Self> {
-        self.page.find_element(selector).await.map_err(|_| not_found(selector))?.click().await?;
-        self.settle().await?;
+        let found = format!("document.querySelector({})", json(selector));
+        self.click_element(&found, &format!("`{selector}`")).await
+    }
+
+    /// Click the element `expression` finds with the mouse, like a person: scroll it into view, check nothing covers
+    /// it, press and release at its centre, then wait for any page it opens to load.
+    async fn click_element(&self, expression: &str, description: &str) -> BrowserResult<&Self> {
+        let script = format!(
+            "(() => {{ const el = {expression}; if (!el) return null; el.scrollIntoView({{block: 'center', inline: \
+             'center'}}); const r = el.getBoundingClientRect(); if (r.width === 0 || r.height === 0) return \
+             {{hidden: true}}; const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = \
+             document.elementFromPoint(x, y); if (hit && hit !== el && !el.contains(hit)) return {{covered: \
+             hit.outerHTML.slice(0, 120)}}; return {{x, y}}; }})()"
+        );
+        let point = self.script(&script).await?;
+        if point.is_null() {
+            return Err(BrowserError(format!("no element matches {description} on {}", self.path().await?)));
+        }
+        if point.get("hidden").is_some() {
+            return Err(BrowserError(format!("{description} isn't visible, so it can't be clicked")));
+        }
+        if let Some(cover) = point.get("covered").and_then(Value::as_str) {
+            return Err(BrowserError(format!("{description} is covered by `{cover}`, so it can't be clicked")));
+        }
+        let (x, y) = (number(&point, "x"), number(&point, "y"));
+        let navigation = self.expect_navigation();
+        for (kind, button) in [("mouseMoved", "none"), ("mousePressed", "left"), ("mouseReleased", "left")] {
+            let event = json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 });
+            self.cdp("click", "Input.dispatchMouseEvent", event).await?;
+        }
+        self.after_input(navigation).await?;
         Ok(self)
+    }
+
+    /// Listen for the page starting to load a new document, before a step that might.
+    fn expect_navigation(&self) -> (oneshot::Receiver<Value>, oneshot::Receiver<Value>) {
+        let started = self.chrome.event(&self.session, "Page.frameStartedLoading", Some(&self.target));
+        let loaded = self.chrome.event(&self.session, "Page.loadEventFired", None);
+        (started, loaded)
+    }
+
+    /// After a click or key press: if a new document started loading soon after it, wait for it to load. Then let
+    /// the page settle.
+    async fn after_input(
+        &self,
+        (started, loaded): (oneshot::Receiver<Value>, oneshot::Receiver<Value>),
+    ) -> BrowserResult<()> {
+        if matches!(tokio::time::timeout(NAVIGATION_START, started).await, Ok(Ok(_))) {
+            step("load the next page", async { loaded.await.map_err(|_| "Chrome closed the page".to_owned()) }).await?;
+        }
+        self.settle().await
     }
 
     /// Click the link whose text is `text`.
@@ -274,25 +367,26 @@ impl Browser {
     }
 
     async fn click_by_text(&self, selector: &str, text: &str) -> BrowserResult<&Self> {
-        let script = format!(
-            "(() => {{ const want = {text}; const el = [...document.querySelectorAll({selector})].find(e => \
-             (e.innerText || e.value || '').trim() === want); if (!el) return false; el.click(); return true; }})()",
+        let found = format!(
+            "[...document.querySelectorAll({selector})].find(e => (e.innerText || e.value || '').trim() === {text})",
             text = json(text),
             selector = json(selector),
         );
-        if !self.script_bool(&script).await? {
-            return Err(BrowserError(format!("no `{selector}` element with the text `{text}` on {}", self.path().await?)));
-        }
-        self.settle().await?;
-        Ok(self)
+        self.click_element(&found, &format!("a `{selector}` element with the text `{text}`")).await
     }
 
     /// Type into a field, found by its `name` or by a CSS selector, replacing what's there.
     pub async fn type_into(&self, field: &str, text: &str) -> BrowserResult<&Self> {
         let selector = self.field_selector(field).await?;
-        let element = self.page.find_element(&selector).await.map_err(|_| not_found(field))?;
-        element.call_js_fn("function() { this.focus(); this.value = ''; }", false).await?;
-        element.type_str(text).await?;
+        let script = format!(
+            "(() => {{ const el = document.querySelector({}); if (!el) return false; el.focus(); el.value = ''; \
+             el.dispatchEvent(new Event('input', {{bubbles: true}})); return true; }})()",
+            json(&selector)
+        );
+        if !self.script_bool(&script).await? {
+            return Err(not_found(field));
+        }
+        self.cdp("type", "Input.insertText", json!({ "text": text })).await?;
         Ok(self)
     }
 
@@ -314,30 +408,34 @@ impl Browser {
 
     async fn field_selector(&self, field: &str) -> BrowserResult<String> {
         let by_name = format!("[name={}]", json(field));
-        let found = self
-            .script_bool(&format!("document.querySelector({}) !== null", json(&by_name)))
-            .await
-            .unwrap_or(false);
+        let found =
+            self.script_bool(&format!("document.querySelector({}) !== null", json(&by_name))).await.unwrap_or(false);
         Ok(if found { by_name } else { field.to_owned() })
     }
 
     /// The visible text of the first element matching a CSS selector.
     pub async fn text(&self, selector: &str) -> BrowserResult<String> {
-        let script = format!("(() => {{ const el = document.querySelector({}); return el ? el.innerText : null; }})()", json(selector));
+        let script = format!(
+            "(() => {{ const el = document.querySelector({}); return el ? el.innerText : null; }})()",
+            json(selector)
+        );
         let value = self.script(&script).await?;
         value.as_str().map(str::to_owned).ok_or_else(|| not_found(selector))
     }
 
     /// Run JavaScript in the page and return its result as JSON. Promises are awaited.
     pub async fn script(&self, expression: &str) -> BrowserResult<serde_json::Value> {
-        let params = EvaluateParams::builder()
-            .expression(expression)
-            .await_promise(true)
-            .return_by_value(true)
-            .build()
-            .map_err(BrowserError)?;
-        let result = self.page.evaluate(params).await?;
-        Ok(result.value().cloned().unwrap_or(serde_json::Value::Null))
+        let params = json!({ "expression": expression, "awaitPromise": true, "returnByValue": true });
+        let result = self.cdp("run a script", "Runtime.evaluate", params).await?;
+        if let Some(exception) = result.get("exceptionDetails") {
+            let message = exception
+                .pointer("/exception/description")
+                .or_else(|| exception.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or("an exception");
+            return Err(BrowserError(format!("the script threw {message}")));
+        }
+        Ok(result.pointer("/result/value").cloned().unwrap_or(Value::Null))
     }
 
     async fn script_bool(&self, expression: &str) -> BrowserResult<bool> {
@@ -413,8 +511,15 @@ impl Browser {
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        self.script(SETTLE_SCRIPT).await?;
-        Ok(())
+        // A script that starts as a new document replaces this one fails ("Execution context was destroyed"): try
+        // again on the new one.
+        loop {
+            match self.script(SETTLE_SCRIPT).await {
+                Ok(_) => return Ok(()),
+                Err(error) if started.elapsed() > WAIT => return Err(error),
+                Err(_) => tokio::time::sleep(Duration::from_millis(25)).await,
+            }
+        }
     }
 
     /// Take a full-page screenshot and save it under `target/snapshot-testing/screenshots/<name>.png`, for looking
@@ -441,15 +546,28 @@ impl Browser {
 
     async fn capture(&self) -> BrowserResult<Vec<u8>> {
         self.settle().await?;
-        Ok(self
-            .page
-            .screenshot(ScreenshotParams::builder().format(CaptureScreenshotFormat::Png).full_page(true).build())
-            .await?)
+        let metrics = self.cdp("measure the page", "Page.getLayoutMetrics", json!({})).await?;
+        let size = metrics.get("cssContentSize").cloned().unwrap_or(Value::Null);
+        let clip =
+            json!({ "x": 0, "y": 0, "width": number(&size, "width"), "height": number(&size, "height"), "scale": 1 });
+        self.png(clip).await
+    }
+
+    /// A PNG of part of the page, in CSS pixels from the top left of the document.
+    async fn png(&self, clip: Value) -> BrowserResult<Vec<u8>> {
+        let params = json!({ "format": "png", "captureBeyondViewport": true, "clip": clip });
+        let shot = self.cdp("take a screenshot", "Page.captureScreenshot", params).await?;
+        let data = field(&shot, "data")?;
+        base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|error| BrowserError(format!("Chrome sent a screenshot that isn't base64: {error}")))
     }
 
     /// The first element matching a CSS selector, for a screenshot of just that element.
     pub async fn element(&self, selector: &str) -> BrowserResult<Element<'_>> {
-        self.page.find_element(selector).await.map_err(|_| not_found(selector))?;
+        if !self.script_bool(&format!("document.querySelector({}) !== null", json(selector))).await? {
+            return Err(not_found(selector));
+        }
         Ok(Element { browser: self, selector: selector.to_owned() })
     }
 
@@ -516,12 +634,7 @@ impl Browser {
 impl Drop for Browser {
     fn drop(&mut self) {
         self.server.abort();
-        if let Ok(shared) = chrome::shared() {
-            let context = self.context.clone();
-            shared.runtime.spawn(async move {
-                let _ = shared.chrome.dispose_browser_context(context).await;
-            });
-        }
+        self.chrome.send(None, "Target.disposeBrowserContext", &json!({ "browserContextId": self.context }));
         if std::thread::panicking() {
             return;
         }
@@ -542,8 +655,24 @@ impl Element<'_> {
     /// Compare a screenshot of just this element with its baseline. See [`Browser::assert_screenshot`].
     pub async fn assert_screenshot(&self, name: &str) -> BrowserResult<&Self> {
         self.browser.settle().await?;
-        let element = self.browser.page.find_element(&self.selector).await.map_err(|_| not_found(&self.selector))?;
-        let png = element.screenshot(CaptureScreenshotFormat::Png).await?;
+        let script = format!(
+            "(() => {{ const el = document.querySelector({}); if (!el) return null; el.scrollIntoView({{block: \
+             'nearest', inline: 'nearest'}}); const r = el.getBoundingClientRect(); return {{x: r.left + \
+             window.scrollX, y: r.top + window.scrollY, width: r.width, height: r.height}}; }})()",
+            json(&self.selector)
+        );
+        let rect = self.browser.script(&script).await?;
+        if rect.is_null() {
+            return Err(not_found(&self.selector));
+        }
+        if number(&rect, "width") == 0.0 || number(&rect, "height") == 0.0 {
+            return Err(BrowserError(format!("`{}` isn't visible, so it has no screenshot", self.selector)));
+        }
+        let clip = json!({
+            "x": number(&rect, "x"), "y": number(&rect, "y"),
+            "width": number(&rect, "width"), "height": number(&rect, "height"), "scale": 1,
+        });
+        let png = self.browser.png(clip).await?;
         self.browser.check_screenshot(name, &png)?;
         Ok(self)
     }
@@ -570,6 +699,28 @@ transition: none !important; caret-color: transparent !important; scroll-behavio
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   return true;
 })()";
+
+/// Await one call to Chrome, failing after [`STEP`].
+async fn step<T>(what: &str, call: impl Future<Output = Result<T, String>>) -> BrowserResult<T> {
+    match tokio::time::timeout(STEP, call).await {
+        Ok(result) => result.map_err(|error| BrowserError(format!("Chrome couldn't {what}: {error}"))),
+        Err(_) => Err(BrowserError(format!("Chrome didn't {what} within {STEP:?}"))),
+    }
+}
+
+/// A string field of a protocol result.
+fn field(result: &Value, name: &str) -> BrowserResult<String> {
+    result
+        .get(name)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| BrowserError(format!("Chrome's reply has no `{name}`: {result}")))
+}
+
+/// A number field of a script or protocol result, 0 if it's missing.
+fn number(value: &Value, name: &str) -> f64 {
+    value.get(name).and_then(Value::as_f64).unwrap_or(0.0)
+}
 
 fn not_found(what: &str) -> BrowserError {
     BrowserError(format!("no element matches `{what}`"))

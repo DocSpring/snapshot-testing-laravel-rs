@@ -1,0 +1,9 @@
+{
+  "id": 1,
+  "name": "Taylor",
+  "roles": [
+    "admin",
+    "author"
+  ],
+  "updated_at": "[ignored]"
+}

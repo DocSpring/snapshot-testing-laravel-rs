@@ -52,18 +52,17 @@ mod settings;
 mod snapshot;
 mod visualci;
 
+#[cfg(feature = "browser")]
+pub use crate::browser::{BrowseApplication, Browser, BrowserError, BrowserOptions, BrowserResult, Element};
 pub use crate::response::{
     AssertSnapshots, assert_matches_html_snapshot, assert_matches_json_snapshot, assert_matches_snapshot,
 };
 pub use crate::snapshot::Snapshot;
-#[cfg(feature = "browser")]
-pub use crate::browser::{BrowseApplication, Browser, BrowserError, BrowserOptions, BrowserResult, Element};
 
 /// Everything a test needs: `use snapshot_testing_laravel::prelude::*;`.
 pub mod prelude {
     pub use crate::{
-        AssertSnapshots, Snapshot, assert_matches_html_snapshot, assert_matches_json_snapshot,
-        assert_matches_snapshot,
+        AssertSnapshots, Snapshot, assert_matches_html_snapshot, assert_matches_json_snapshot, assert_matches_snapshot,
     };
     #[cfg(feature = "browser")]
     pub use crate::{BrowseApplication, Browser, BrowserOptions, BrowserResult};

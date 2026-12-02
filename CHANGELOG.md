@@ -15,4 +15,7 @@ and the crate follows [semantic versioning](https://semver.org/).
 - Screenshot assertions for pages and elements, with baselines per platform in `tests/__screenshots__`, frozen
   animations, and every changed screenshot in a test reported at once with an actual and a diff image.
 - `UPDATE_SNAPSHOTS=1` to accept changes; missing baselines fail in CI instead of being written.
+- A small built-in Chrome DevTools Protocol client over `--remote-debugging-pipe`, the transport Playwright and
+  Puppeteer use: Chrome exits with the test binary, and Laravel Rust's `serde_json/arbitrary_precision` feature
+  can't break it (it breaks typed clients such as chromiumoxide, whose tests then hang).
 - Optional VisualCI review: with `VISUALCI_TOKEN` set, snapshots go to VisualCI through its `visualci` CLI.

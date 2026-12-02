@@ -48,10 +48,7 @@ async fn html_pages_match_their_snapshot(app: Application) {
 
 #[laravel::test(app = create)]
 async fn json_responses_match_their_snapshot_ignoring_timestamps(app: Application) {
-    app.get("/api/users/1")
-        .await
-        .assert_ok()
-        .assert_matches_snapshot_ignoring("api/users/show", ["$.updated_at"]);
+    app.get("/api/users/1").await.assert_ok().assert_matches_snapshot_ignoring("api/users/show", ["$.updated_at"]);
 }
 
 #[laravel::test(app = create)]
@@ -74,10 +71,13 @@ async fn a_changed_response_fails_with_a_diff(app: Application) {
     // Its own baseline, written (or matched) first, so the order tests run in doesn't matter.
     response.assert_matches_snapshot_ignoring("failures/users-show", ["$.updated_at"]);
 
+    // The same user, renamed.
+    let mut renamed = response.json();
+    renamed["name"] = json!("Abigail");
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        response.assert_matches_snapshot_ignoring("failures/users-show", ["$.updated_at", "Taylor"]);
+        Snapshot::named("failures/users-show").ignoring(["$.updated_at"]).assert_json(&renamed);
     }));
     let message = *result.expect_err("the snapshot should differ").downcast::<String>().unwrap();
     assert!(message.contains("snapshot `failures/users-show` changed"), "{message}");
-    assert!(message.contains("+  \"name\": \"[ignored]\""), "{message}");
+    assert!(message.contains("name: \"Taylor\" → \"Abigail\""), "{message}");
 }

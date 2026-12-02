@@ -73,12 +73,8 @@ pub(crate) fn compare_with_baseline(
     let base = decode(&stored).map_err(|e| format!("reading {}: {e}", path.display()))?;
     let head = decode(png).map_err(|e| format!("{label}: the screenshot isn't a PNG: {e}"))?;
     let mut overlay = Image::new(base.width, base.height);
-    let options = DiffOptions {
-        threshold,
-        antialiasing: threshold > 0.0,
-        window: Some(WINDOW),
-        ..DiffOptions::default()
-    };
+    let options =
+        DiffOptions { threshold, antialiasing: threshold > 0.0, window: Some(WINDOW), ..DiffOptions::default() };
     let result = blazediff::diff(&base, &head, Some(&mut overlay), &options).map_err(|e| format!("{label}: {e}"))?;
 
     let summary = match result {
@@ -122,7 +118,9 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Image, String> {
     let data = match frame.color_type {
         png::ColorType::Rgba => pixels.to_vec(),
         png::ColorType::Rgb => pixels.as_chunks::<3>().0.iter().flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => pixels.as_chunks::<2>().0.iter().flat_map(|[g, a]| [*g, *g, *g, *a]).collect(),
+        png::ColorType::GrayscaleAlpha => {
+            pixels.as_chunks::<2>().0.iter().flat_map(|[g, a]| [*g, *g, *g, *a]).collect()
+        }
         png::ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         png::ColorType::Indexed => return Err("the PNG's palette wasn't expanded".into()),
     };
@@ -155,8 +153,7 @@ mod tests {
     use super::*;
 
     fn settings(dir: &Path, vars: &[(&str, &str)]) -> Settings {
-        let mut vars: HashMap<String, String> =
-            vars.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
+        let mut vars: HashMap<String, String> = vars.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
         vars.insert("CARGO_MANIFEST_DIR".into(), dir.display().to_string());
         Settings::from_env(|name| vars.get(name).cloned())
     }
@@ -197,8 +194,8 @@ mod tests {
         let s = settings(dir.path(), &[]);
         compare_with_baseline(&s, "home", "chromium-linux", &png(100, 80, Some((5, 5))), 0.0).unwrap();
 
-        let error = compare_with_baseline(&s, "home", "chromium-linux", &png(100, 80, Some((60, 40))), 0.0)
-            .unwrap_err();
+        let error =
+            compare_with_baseline(&s, "home", "chromium-linux", &png(100, 80, Some((60, 40))), 0.0).unwrap_err();
         assert!(error.starts_with("screenshot `home` (chromium-linux) changed: 200 pixels"), "{error}");
         assert!(error.contains("target/snapshot-testing/screenshots/home.chromium-linux.actual.png"), "{error}");
         assert!(error.contains("target/snapshot-testing/screenshots/home.chromium-linux.diff.png"), "{error}");
