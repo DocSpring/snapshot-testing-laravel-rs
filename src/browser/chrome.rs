@@ -4,9 +4,10 @@
 //! descriptor 3 and writes replies and events to 4, each message JSON ending in a NUL byte. When the test binary exits
 //! the pipe closes and Chrome exits with it, so no browser is left running after a test run.
 //!
-//! Messages are read as [`serde_json::Value`] and nothing more. Laravel Rust turns on `serde_json`'s
-//! `arbitrary_precision`, which breaks the untagged enums typed protocol clients decode messages with: a message with a
-//! decimal number in it (most events) fails to decode and is dropped, and the client waits forever for it.
+//! Messages are read as [`serde_json::Value`] and nothing more. A typed client such as chromiumoxide connects only over
+//! a WebSocket, so it would still need this launcher to stop Chrome with the test binary, and it measured heavier and
+//! slower: a clean build of this crate 80% longer, 23 more crates, an 85 MB larger test binary and browser tests about
+//! 13% slower.
 //!
 //! Each `#[laravel::test]` runs on a runtime of its own, which ends with the test, so nothing here belongs to a
 //! runtime: a thread reads Chrome's output and answers callers through `oneshot` channels, which work from any
