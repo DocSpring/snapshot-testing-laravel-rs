@@ -5,6 +5,18 @@ and the crate follows [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
+### Changed
+
+- Requires Laravel Rust 0.3 (was 0.1). The example app declares its migrations at module level and takes
+  `Transaction`, as Laravel Rust 0.3's upgrade guide says.
+- Laravel Rust 0.3 no longer turns on `serde_json/arbitrary_precision`, so a typed client such as chromiumoxide would
+  now work. The built-in Chrome DevTools Protocol client stays: it is lighter and uses `--remote-debugging-pipe`, so
+  Chrome exits with the test binary, where chromiumoxide connects only over a WebSocket. Measured on one machine,
+  chromiumoxide made a clean build of the crate 80% longer (24 s to 43 s), added 23 crates, made the browser test
+  binary 85 MB larger (399 to 485 MB) and the browser tests about 13% slower.
+
 ## [0.1.0] - 2026-12-02
 
 ### Added
