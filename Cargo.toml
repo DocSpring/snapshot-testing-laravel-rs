@@ -18,7 +18,7 @@ default = ["browser"]
 browser = ["dep:base64", "dep:blazediff", "dep:png", "dep:tokio", "dep:axum"]
 
 [dependencies]
-laravel = { package = "laravel-rust", version = "0.1.4", default-features = false }
+laravel = { package = "laravel-rust", version = "0.3.0", default-features = false }
 snapshot-diff = "0.1"
 regex = "1"
 serde = "1"
@@ -31,7 +31,7 @@ tokio = { version = "1", features = ["rt", "net", "macros", "sync", "time"], opt
 axum = { version = "0.8", optional = true }
 
 [dev-dependencies]
-laravel = { package = "laravel-rust", version = "0.1.4", default-features = false, features = ["minijinja", "database-sqlite"] }
+laravel = { package = "laravel-rust", version = "0.3.0", default-features = false, features = ["minijinja", "database-sqlite"] }
 tempfile = "3"
 
 [lints.rust]
